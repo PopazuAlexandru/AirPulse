@@ -6,10 +6,12 @@ import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, Gauge, generate_latest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.responses import Response
 
 from features import FeatureEngineer, TelemetrySample, metric_node
@@ -72,17 +74,35 @@ wifi_metric = Gauge(
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+WifiRssi = Annotated[int, Field(strict=True, ge=-120, le=0)]
+CO2Ppm = Annotated[float, Field(strict=True, ge=0, le=10000, allow_inf_nan=False)]
+ParticulateValue = Annotated[
+    float, Field(strict=True, ge=0, le=1000, allow_inf_nan=False)
+]
+TemperatureCelsius = Annotated[
+    float, Field(strict=True, ge=-40, le=85, allow_inf_nan=False)
+]
+RelativeHumidity = Annotated[
+    float, Field(strict=True, ge=0, le=100, allow_inf_nan=False)
+]
+SerialNumber = Annotated[
+    str,
+    StringConstraints(
+        strict=True, strip_whitespace=True, min_length=1, max_length=128
+    ),
+]
+
 
 class TelemetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    wifi: int
-    rco2: float
-    pm02: float
-    pm10: float
-    atmp: float
-    rhum: float
-    serialno: str = Field(min_length=1, max_length=128)
+    wifi: WifiRssi
+    rco2: CO2Ppm
+    pm02: ParticulateValue
+    pm10: ParticulateValue
+    atmp: TemperatureCelsius
+    rhum: RelativeHumidity
+    serialno: SerialNumber
 
 
 class TelemetryResponse(BaseModel):
@@ -103,6 +123,20 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(title="AirPulse AI Telemetry", version="1.0.0", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    errors = [
+        {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"detail": errors},
+    )
 
 
 def authenticate(

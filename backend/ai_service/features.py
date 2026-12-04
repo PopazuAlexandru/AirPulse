@@ -164,7 +164,7 @@ class FeatureEngineer:
             return "sensor_fault:non_finite:" + ",".join(non_finite)
 
         out_of_bounds = []
-        if not 250 <= sample.rco2 <= 10000:
+        if not 0 <= sample.rco2 <= 10000:
             out_of_bounds.append("rco2")
         if not 0 <= sample.pm02 <= 1000:
             out_of_bounds.append("pm02")
@@ -174,7 +174,7 @@ class FeatureEngineer:
             out_of_bounds.append("atmp")
         if not 0 <= sample.rhum <= 100:
             out_of_bounds.append("rhum")
-        if not -127 <= sample.wifi <= 0:
+        if not -120 <= sample.wifi <= 0:
             out_of_bounds.append("wifi")
         if sample.pm02 > sample.pm10:
             out_of_bounds.append("pm02_exceeds_pm10")

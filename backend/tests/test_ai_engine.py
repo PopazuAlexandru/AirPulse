@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import secrets
 from collections.abc import Iterator
 
 from fastapi.testclient import TestClient
@@ -31,7 +33,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         def score(_features: dict[str, float]) -> float:
             return 0.1
 
-    monkeypatch.setattr(service, "API_TOKEN", "test-token")
+    monkeypatch.setattr(service, "API_TOKEN", secrets.token_urlsafe(32))
     monkeypatch.setattr(
         AnomalyModel, "load_or_train", staticmethod(lambda: BaselineModel())
     )
@@ -45,7 +47,7 @@ def post_sample(
     response = client.post(
         "/telemetry",
         json=sample_payload or payload(),
-        headers={"Authorization": "Bearer test-token"},
+        headers={"Authorization": f"Bearer {service.API_TOKEN}"},
     )
     assert response.status_code == 200
     return response.json()
@@ -59,6 +61,9 @@ def test_baseline_payload_is_normal_and_metrics_are_exposed(
     assert result["status"] == "ok"
     assert result["anomaly_score"] == 0.1
     assert result["anomaly_flag"] == 0
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
     metrics = client.get("/metrics")
     assert metrics.status_code == 200
     assert (
@@ -69,6 +74,25 @@ def test_baseline_payload_is_normal_and_metrics_are_exposed(
         'airpulse_anomaly_flag{node="30pin_01",room="101"} 0.0'
         in metrics.text
     )
+
+
+def test_ingestion_engineers_rate_and_ratio_and_returns_model_score(
+    client: TestClient,
+) -> None:
+    scored_features: list[dict[str, float]] = []
+
+    def score(features: dict[str, float]) -> float:
+        scored_features.append(features)
+        return 0.42
+
+    client.app.state.model.score = score
+    post_sample(client)
+    result = post_sample(client, payload(rco2=880))
+
+    assert result["anomaly_score"] == 0.42
+    assert result["anomaly_flag"] == 0
+    assert scored_features[1]["d_co2_dt"] > 0
+    assert scored_features[1]["pm_ratio"] == pytest.approx(8.0 / 12.0)
 
 
 def test_smoke_and_pm_spike_requires_three_smoothed_high_samples(
@@ -118,10 +142,126 @@ def test_ema_smoothing_reduces_a_transient_spike(
 
 
 def test_sensor_fault_is_flagged_immediately(client: TestClient) -> None:
-    result = post_sample(client, payload(rhum=120.0))
+    result = post_sample(client, payload(pm02=13.0, pm10=12.0))
 
     assert result["anomaly_flag"] == 1
-    assert result["reason"] == "sensor_fault:out_of_bounds:rhum"
+    assert result["reason"] == "sensor_fault:out_of_bounds:pm02_exceeds_pm10"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rco2", -0.1),
+        ("rco2", 10000.1),
+        ("pm02", -0.1),
+        ("pm02", 1000.1),
+        ("pm10", -0.1),
+        ("pm10", 1000.1),
+        ("atmp", -40.1),
+        ("atmp", 85.1),
+        ("rhum", -0.1),
+        ("rhum", 100.1),
+        ("wifi", -121),
+        ("wifi", 1),
+        ("serialno", ""),
+        ("serialno", "   "),
+    ],
+)
+def test_out_of_range_telemetry_returns_422(
+    client: TestClient, field: str, value: object
+) -> None:
+    response = client.post(
+        "/telemetry",
+        json=payload(**{field: value}),
+        headers={"Authorization": f"Bearer {service.API_TOKEN}"},
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "value",
+    (float("nan"), float("inf"), float("-inf")),
+    ids=("nan", "infinity", "negative-infinity"),
+)
+def test_non_finite_telemetry_returns_422(
+    client: TestClient, value: float
+) -> None:
+    response = client.post(
+        "/telemetry",
+        content=json.dumps(payload(rco2=value)),
+        headers={
+            "Authorization": f"Bearer {service.API_TOKEN}",
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("wifi", "-52"),
+        ("rco2", "850"),
+        ("pm02", True),
+        ("serialno", 42),
+    ],
+)
+def test_wrong_telemetry_types_return_422(
+    client: TestClient, field: str, value: object
+) -> None:
+    response = client.post(
+        "/telemetry",
+        json=payload(**{field: value}),
+        headers={"Authorization": f"Bearer {service.API_TOKEN}"},
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "field", ("wifi", "rco2", "pm02", "pm10", "atmp", "rhum", "serialno")
+)
+def test_missing_required_telemetry_fields_return_422(
+    client: TestClient, field: str
+) -> None:
+    body = payload()
+    body.pop(field)
+
+    response = client.post(
+        "/telemetry",
+        json=body,
+        headers={"Authorization": f"Bearer {service.API_TOKEN}"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_valid_values_at_physical_bounds_are_accepted(
+    client: TestClient,
+) -> None:
+    result = post_sample(
+        client,
+        payload(wifi=-120, rco2=0, pm02=0, pm10=0, atmp=-40, rhum=0),
+    )
+
+    assert result["status"] == "ok"
+    assert result["anomaly_flag"] == 0
+
+
+@pytest.mark.parametrize(
+    "headers",
+    ({}, {"Authorization": f"Bearer {secrets.token_urlsafe(32)}"}),
+    ids=("missing-token", "invalid-token"),
+)
+def test_missing_or_invalid_bearer_token_returns_401(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    response = client.post("/telemetry", json=payload(), headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
 
 
 def test_feature_engineering_tracks_rate_ratio_and_ema_deltas() -> None:

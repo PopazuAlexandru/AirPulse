@@ -4,10 +4,16 @@ services:
       context: ./backend/ai_service
       dockerfile: Dockerfile
     environment:
-      API_TOKEN: ${API_TOKEN:-change-me}
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN in .env}
       MODEL_DIR: /app/artifacts
+      PYTEST_ADDOPTS: -p no:cacheprovider
     ports:
       - "8000:8000"
+    volumes:
+      - ./backend/ai_service:/workspace/backend/ai_service:ro
+      - ./backend/tests:/workspace/backend/tests:ro
+    networks:
+      - airpulse
     restart: unless-stopped
     healthcheck:
       test:
@@ -28,7 +34,7 @@ services:
       - --storage.tsdb.retention.time=15d
       - --web.enable-lifecycle
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./backend/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./backend/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -36,25 +42,49 @@ services:
     depends_on:
       ai-service:
         condition: service_healthy
+    networks:
+      - airpulse
     restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null http://127.0.0.1:9090/-/healthy
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
   grafana:
     image: grafana/grafana:11.5.2
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-change-me}
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:?Set GF_SECURITY_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?Set GF_SECURITY_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./backend/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./backend/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       prometheus:
-        condition: service_started
+        condition: service_healthy
+    networks:
+      - airpulse
     restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null http://127.0.0.1:3000/api/health
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
 
 volumes:
   prometheus_data:
   grafana_data:
+
+networks:
+  airpulse:
+    driver: bridge
