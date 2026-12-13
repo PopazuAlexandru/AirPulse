@@ -24,9 +24,12 @@ class TelemetryClient {
   String createPayload(int wifiRssi, const SensorReadings& readings) const {
     StaticJsonDocument<256> document;
     document["wifi"] = wifiRssi;
-    document["rco2"] = readings.co2Ppm;
-    document["pm02"] = readings.pm25;
-    document["pm10"] = readings.pm10;
+    document["co2_ppm"] = readings.co2Ppm;
+    document["tvoc_ppb"] = readings.tvocPpb;
+    document["aqi"] = readings.aqi;
+    document["pm1_0"] = 0.0F;
+    document["pm2_5"] = 0.0F;
+    document["pm10"] = 0.0F;
     document["atmp"] = readings.temperatureC;
     document["rhum"] = readings.humidityPercent;
     document["serialno"] = AirPulseConfig::SERIAL_NUMBER;

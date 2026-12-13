@@ -1,21 +1,20 @@
 # AirPulse ESP32 firmware
 
-PlatformIO firmware for an ESP32 Dev Board (`esp32dev`) with MH-Z19C CO2,
-PMS5003 particulate, SHT35 temperature/humidity, and SSD1306 OLED sensors.
+PlatformIO firmware for an ESP32 Dev Board (`esp32dev`) with an ENS160 air
+quality sensor, SHT35 temperature/humidity sensor, and SSD1306 OLED display.
 
 ## Wiring
 
 | Device | Device pin | ESP32 GPIO |
 | --- | --- | --- |
-| MH-Z19C | TX | 16 (UART2 RX) |
-| MH-Z19C | RX | 17 (UART2 TX) |
-| PMS5003 | Pin 5 TXD | 18 (UART1 RX) |
-| PMS5003 | Pin 4 RXD | 19 (UART1 TX) |
-| SHT35 and OLED | SDA | 21 |
-| SHT35 and OLED | SCL | 22 |
+| ENS160, SHT35, and OLED | 3V3 | 3V3 |
+| ENS160, SHT35, and OLED | GND | GND |
+| ENS160, SHT35, and OLED | SDA | 21 |
+| ENS160, SHT35, and OLED | SCL | 22 |
 
-The I2C addresses are `0x44` for SHT35 and `0x3C` for the OLED. Ensure all
-modules share ground and use appropriate 3.3 V-compatible logic.
+The I2C addresses are `0x44` for SHT35, `0x52` or `0x53` for ENS160, and
+`0x3C` for the OLED. Ensure all modules share ground and use 3.3 V-compatible
+logic.
 
 ## Build and upload
 
@@ -31,12 +30,11 @@ with a 500-record cap; queued records are sent before live samples resume.
 LittleFS is formatted automatically on mount failure, which can discard an
 unreadable/corrupt queue.
 
-MH-Z19C UART frames and PMS5003 32-byte frames are validated in the firmware.
-The SHT35 single-shot I2C readings use the sensor CRC. The custom partition
-table provides a 2 MiB application slot and 1.875 MiB LittleFS area (without
-an OTA application slot). The first valid UART readings are displayed without
-blocking for sensor warmup; a sensor that stops producing valid readings for
-7 seconds is reported as `ERR: SENSOR OFF`, while the remaining sensors and
-telemetry continue running. Sampling and OLED refresh use `millis()` timers;
-HTTP delivery runs in a separate FreeRTOS task, and the WiFiManager portal is
-serviced non-blockingly so both can continue during provisioning.
+SHT35 single-shot I2C readings are validated with the sensor CRC and passed
+to the ENS160 for environmental compensation before its eCO2, TVOC, and AQI
+measurement. `ERR: SENSOR OFF` is shown only when the SHT35 or ENS160 fails to
+respond over I2C. The custom partition table provides a 2 MiB application slot
+and 1.875 MiB LittleFS area (without an OTA application slot). Sampling and
+OLED refresh use `millis()` timers; HTTP delivery runs in a separate FreeRTOS
+task, and the WiFiManager portal is serviced non-blockingly so both can
+continue during provisioning.

@@ -21,6 +21,8 @@ def payload(**overrides: object) -> dict[str, object]:
         "atmp": 22.4,
         "rhum": 45.1,
         "serialno": "esp32:30pin_01",
+        "tvoc_ppb": 85,
+        "aqi": 2,
     }
     values.update(overrides)
     return values
@@ -74,6 +76,43 @@ def test_baseline_payload_is_normal_and_metrics_are_exposed(
         'airpulse_anomaly_flag{node="30pin_01",room="101"} 0.0'
         in metrics.text
     )
+    assert 'airpulse_tvoc_ppb{node="30pin_01",room="101"} 85.0' in metrics.text
+    assert 'airpulse_aqi{node="30pin_01",room="101"} 2.0' in metrics.text
+
+
+def test_new_co2_field_and_omitted_particulate_values_are_compatible(
+    client: TestClient,
+) -> None:
+    sample = payload()
+    sample["co2_ppm"] = sample.pop("rco2")
+    sample.pop("pm02")
+    sample.pop("pm10")
+    sample.pop("tvoc_ppb")
+    sample.pop("aqi")
+
+    result = post_sample(client, sample)
+
+    assert result["status"] == "ok"
+    metrics = client.get("/metrics").text
+    assert 'airpulse_co2_ppm{node="30pin_01",room="101"} 850.0' in metrics
+    assert 'airpulse_pm25_ugm3{node="30pin_01",room="101"} 0.0' in metrics
+    assert 'airpulse_pm10_ugm3{node="30pin_01",room="101"} 0.0' in metrics
+    assert 'airpulse_pm1_ugm3{node="30pin_01",room="101"} 0.0' in metrics
+    assert 'airpulse_tvoc_ppb{node="30pin_01",room="101"} 0.0' in metrics
+    assert 'airpulse_aqi{node="30pin_01",room="101"} 0.0' in metrics
+
+
+def test_new_particulate_field_names_are_accepted(client: TestClient) -> None:
+    sample = payload()
+    sample["pm1_0"] = 1.0
+    sample["pm2_5"] = sample.pop("pm02")
+
+    result = post_sample(client, sample)
+
+    assert result["status"] == "ok"
+    metrics = client.get("/metrics").text
+    assert 'airpulse_pm1_ugm3{node="30pin_01",room="101"} 1.0' in metrics
+    assert 'airpulse_pm25_ugm3{node="30pin_01",room="101"} 8.0' in metrics
 
 
 def test_ingestion_engineers_rate_and_ratio_and_returns_model_score(
@@ -153,6 +192,9 @@ def test_sensor_fault_is_flagged_immediately(client: TestClient) -> None:
     [
         ("rco2", -0.1),
         ("rco2", 10000.1),
+        ("tvoc_ppb", -1),
+        ("tvoc_ppb", 65536),
+        ("aqi", 6),
         ("pm02", -0.1),
         ("pm02", 1000.1),
         ("pm10", -0.1),
@@ -221,7 +263,7 @@ def test_wrong_telemetry_types_return_422(
 
 
 @pytest.mark.parametrize(
-    "field", ("wifi", "rco2", "pm02", "pm10", "atmp", "rhum", "serialno")
+    "field", ("wifi", "rco2", "atmp", "rhum", "serialno")
 )
 def test_missing_required_telemetry_fields_return_422(
     client: TestClient, field: str

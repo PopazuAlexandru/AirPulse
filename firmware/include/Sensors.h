@@ -1,177 +1,37 @@
 #pragma once
 
 #include <Arduino.h>
+#include <ScioSense_ENS160.h>
 #include <Wire.h>
 
 #include "Config.h"
 
 struct SensorReadings {
   uint16_t co2Ppm = 0;
-  uint16_t pm1 = 0;
-  uint16_t pm25 = 0;
-  uint16_t pm10 = 0;
+  uint16_t tvocPpb = 0;
+  uint8_t aqi = 0;
   float temperatureC = 0.0F;
   float humidityPercent = 0.0F;
-  bool hasCo2 = false;
-  bool hasParticulate = false;
+  bool hasAirQuality = false;
   bool hasTemperatureHumidity = false;
-};
-
-class MhZ19cDriver {
- public:
-  void begin(HardwareSerial& serial) {
-    serial_ = &serial;
-    disableAbc();
-  }
-
-  void requestReading() {
-    static const uint8_t request[] = {0xFF, 0x01, 0x86, 0, 0, 0, 0, 0, 0x79};
-    if (serial_ != nullptr) {
-      serial_->write(request, sizeof(request));
-    }
-  }
-
-  bool poll(uint16_t& ppm) {
-    if (serial_ == nullptr) {
-      return false;
-    }
-
-    while (serial_->available() > 0) {
-      const uint8_t value = static_cast<uint8_t>(serial_->read());
-      if (frameLength_ == 0 && value != 0xFF) {
-        continue;
-      }
-
-      frame_[frameLength_++] = value;
-      if (frameLength_ == sizeof(frame_)) {
-        frameLength_ = 0;
-        if (isValidFrame()) {
-          const uint16_t reading =
-              (static_cast<uint16_t>(frame_[2]) << 8) | frame_[3];
-          if (reading > 0) {
-            ppm = reading;
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
- private:
-  void disableAbc() {
-    static const uint8_t command[] = {0xFF, 0x01, 0x79, 0, 0, 0, 0, 0, 0x86};
-    if (serial_ != nullptr) {
-      serial_->write(command, sizeof(command));
-    }
-  }
-
-  bool isValidFrame() const {
-    if (frame_[0] != 0xFF || frame_[1] != 0x86) {
-      return false;
-    }
-    uint8_t sum = 0;
-    for (size_t i = 1; i < 8; ++i) {
-      sum = static_cast<uint8_t>(sum + frame_[i]);
-    }
-    return static_cast<uint8_t>(0xFF - sum + 1) == frame_[8];
-  }
-
-  HardwareSerial* serial_ = nullptr;
-  uint8_t frame_[9] = {};
-  size_t frameLength_ = 0;
-};
-
-class Pms5003Driver {
- public:
-  void begin(HardwareSerial& serial) {
-    serial_ = &serial;
-  }
-
-  bool poll(uint16_t& pm1, uint16_t& pm25, uint16_t& pm10) {
-    if (serial_ == nullptr) {
-      return false;
-    }
-
-    while (serial_->available() > 0) {
-      const uint8_t value = static_cast<uint8_t>(serial_->read());
-      if (frameLength_ == 0 && value != 0x42) {
-        continue;
-      }
-      if (frameLength_ == 1 && value != 0x4D) {
-        frameLength_ = value == 0x42 ? 1 : 0;
-        continue;
-      }
-
-      frame_[frameLength_++] = value;
-      if (frameLength_ == sizeof(frame_)) {
-        frameLength_ = 0;
-        if (!isValidFrame()) {
-          continue;
-        }
-
-        pm1 = readBigEndian(10);
-        pm25 = readBigEndian(12);
-        pm10 = readBigEndian(14);
-        return true;
-      }
-    }
-    return false;
-  }
-
- private:
-  uint16_t readBigEndian(size_t offset) const {
-    return (static_cast<uint16_t>(frame_[offset]) << 8) | frame_[offset + 1];
-  }
-
-  bool isValidFrame() const {
-    if (frame_[0] != 0x42 || frame_[1] != 0x4D ||
-        readBigEndian(2) != 28) {
-      return false;
-    }
-    uint16_t sum = 0;
-    for (size_t i = 0; i < sizeof(frame_) - 2; ++i) {
-      sum = static_cast<uint16_t>(sum + frame_[i]);
-    }
-    return sum == readBigEndian(sizeof(frame_) - 2);
-  }
-
-  HardwareSerial* serial_ = nullptr;
-  uint8_t frame_[32] = {};
-  size_t frameLength_ = 0;
 };
 
 class Sht35Driver {
  public:
-  bool begin() {
+  void begin() {
     Wire.begin(AirPulseConfig::I2C_SDA_PIN, AirPulseConfig::I2C_SCL_PIN);
     Wire.setTimeOut(50);
-    return true;
   }
 
-  bool request(uint32_t nowMs) {
+  bool read(float& temperatureC, float& humidityPercent) {
     Wire.beginTransmission(AirPulseConfig::SHT35_ADDRESS);
     Wire.write(0x24);
     Wire.write(0x00);
     if (Wire.endTransmission() != 0) {
-      conversionPending_ = false;
       return false;
     }
-    conversionReadyAtMs_ = nowMs + 16;
-    conversionPending_ = true;
-    return true;
-  }
 
-  bool poll(uint32_t nowMs, float& temperatureC, float& humidityPercent,
-            bool& conversionCompleted) {
-    conversionCompleted = false;
-    if (!conversionPending_ ||
-        static_cast<int32_t>(nowMs - conversionReadyAtMs_) < 0) {
-      return false;
-    }
-    conversionPending_ = false;
-    conversionCompleted = true;
-
+    delay(16);
     if (Wire.requestFrom(static_cast<uint8_t>(AirPulseConfig::SHT35_ADDRESS),
                          static_cast<uint8_t>(6)) != 6) {
       return false;
@@ -208,7 +68,87 @@ class Sht35Driver {
     }
     return crc;
   }
+};
 
-  uint32_t conversionReadyAtMs_ = 0;
-  bool conversionPending_ = false;
+class Ens160Driver {
+ public:
+  bool begin() {
+    sensorAt53_.setI2C(AirPulseConfig::I2C_SDA_PIN,
+                       AirPulseConfig::I2C_SCL_PIN);
+    sensorAt52_.setI2C(AirPulseConfig::I2C_SDA_PIN,
+                       AirPulseConfig::I2C_SCL_PIN);
+
+    if (sensorAt53_.begin()) {
+      sensor_ = &sensorAt53_;
+      address_ = ENS160_I2CADDR_1;
+    } else if (sensorAt52_.begin()) {
+      sensor_ = &sensorAt52_;
+      address_ = ENS160_I2CADDR_0;
+    } else {
+      return false;
+    }
+
+    if (!sensor_->setMode(ENS160_OPMODE_STD)) {
+      sensor_ = nullptr;
+      return false;
+    }
+    return true;
+  }
+
+  bool isConnected() const {
+    if (sensor_ == nullptr) {
+      return false;
+    }
+    Wire.beginTransmission(address_);
+    return Wire.endTransmission() == 0;
+  }
+
+  bool setEnvironment(float temperatureC, float humidityPercent) {
+    return sensor_ != nullptr &&
+           sensor_->set_envdata(temperatureC, humidityPercent) == 0;
+  }
+
+  bool measure() {
+    if (sensor_ == nullptr) {
+      return false;
+    }
+
+    const uint32_t startedAtMs = millis();
+    while (!measurementDataReady()) {
+      if (millis() - startedAtMs >=
+          AirPulseConfig::ENS160_MEASUREMENT_TIMEOUT_MS) {
+        return false;
+      }
+      delay(5);
+    }
+    return sensor_->measure(true);
+  }
+
+  uint16_t co2Ppm() const {
+    return sensor_->geteCO2();
+  }
+
+  uint16_t tvocPpb() const {
+    return sensor_->getTVOC();
+  }
+
+  uint8_t aqi() const {
+    return sensor_->getAQI();
+  }
+
+ private:
+  bool measurementDataReady() const {
+    Wire.beginTransmission(address_);
+    Wire.write(ENS160_REG_DATA_STATUS);
+    if (Wire.endTransmission() != 0 ||
+        Wire.requestFrom(address_, static_cast<uint8_t>(1)) != 1) {
+      return false;
+    }
+    return (Wire.read() & ENS160_DATA_STATUS_NEWDAT) != 0;
+  }
+
+  ScioSense_ENS160 sensorAt53_{ENS160_I2CADDR_1};
+  ScioSense_ENS160 sensorAt52_{ENS160_I2CADDR_0};
+  ScioSense_ENS160* sensor_ = nullptr;
+  uint8_t address_ = 0;
 };

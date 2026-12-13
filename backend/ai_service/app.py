@@ -11,7 +11,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, Gauge, generate_latest
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from starlette.responses import Response
 
 from features import FeatureEngineer, TelemetrySample, metric_node
@@ -53,6 +59,12 @@ pm10_metric = Gauge(
     ["room", "node"],
     registry=REGISTRY,
 )
+pm1_metric = Gauge(
+    "airpulse_pm1_ugm3",
+    "PM1.0 concentration in micrograms per cubic meter.",
+    ["room", "node"],
+    registry=REGISTRY,
+)
 temperature_metric = Gauge(
     "airpulse_temperature_celsius",
     "Air temperature in degrees Celsius.",
@@ -71,14 +83,30 @@ wifi_metric = Gauge(
     ["room", "node"],
     registry=REGISTRY,
 )
+tvoc_metric = Gauge(
+    "airpulse_tvoc_ppb",
+    "Total volatile organic compounds concentration in ppb.",
+    ["room", "node"],
+    registry=REGISTRY,
+)
+aqi_metric = Gauge(
+    "airpulse_aqi",
+    "ENS160 air quality index from zero (not provided) to five (poor).",
+    ["room", "node"],
+    registry=REGISTRY,
+)
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 WifiRssi = Annotated[int, Field(strict=True, ge=-120, le=0)]
-CO2Ppm = Annotated[float, Field(strict=True, ge=0, le=10000, allow_inf_nan=False)]
+CO2Ppm = Annotated[
+    float, Field(strict=True, ge=0, le=10000, allow_inf_nan=False)
+]
 ParticulateValue = Annotated[
     float, Field(strict=True, ge=0, le=1000, allow_inf_nan=False)
 ]
+TVOCValue = Annotated[int, Field(strict=True, ge=0, le=65535)]
+AirQualityIndex = Annotated[int, Field(strict=True, ge=0, le=5)]
 TemperatureCelsius = Annotated[
     float, Field(strict=True, ge=-40, le=85, allow_inf_nan=False)
 ]
@@ -97,12 +125,27 @@ class TelemetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     wifi: WifiRssi
-    rco2: CO2Ppm
-    pm02: ParticulateValue
-    pm10: ParticulateValue
+    co2_ppm: CO2Ppm
+    pm2_5: ParticulateValue = 0.0
+    pm10: ParticulateValue = 0.0
+    pm1_0: ParticulateValue = 0.0
     atmp: TemperatureCelsius
     rhum: RelativeHumidity
     serialno: SerialNumber
+    tvoc_ppb: TVOCValue = 0
+    aqi: AirQualityIndex = 0
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_field_names(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+
+        normalized = value.copy()
+        for legacy, current in (("rco2", "co2_ppm"), ("pm02", "pm2_5")):
+            if legacy in normalized and current not in normalized:
+                normalized[current] = normalized.pop(legacy)
+        return normalized
 
 
 class TelemetryResponse(BaseModel):
@@ -176,7 +219,18 @@ async def ingest_telemetry(
     if not hasattr(app.state, "model"):
         raise HTTPException(status_code=503, detail="Model is not ready")
 
-    sample = TelemetrySample(**telemetry.model_dump())
+    sample = TelemetrySample(
+        wifi=telemetry.wifi,
+        rco2=telemetry.co2_ppm,
+        pm02=telemetry.pm2_5,
+        pm10=telemetry.pm10,
+        atmp=telemetry.atmp,
+        rhum=telemetry.rhum,
+        serialno=telemetry.serialno,
+        tvoc_ppb=telemetry.tvoc_ppb,
+        aqi=telemetry.aqi,
+        pm1_0=telemetry.pm1_0,
+    )
     node = metric_node(sample.serialno)
     async with app.state.telemetry_lock:
         feature_result = app.state.features.process(sample)
@@ -211,9 +265,12 @@ async def ingest_telemetry(
         co2_metric.labels(**labels).set(sample.rco2)
         pm25_metric.labels(**labels).set(sample.pm02)
         pm10_metric.labels(**labels).set(sample.pm10)
+        pm1_metric.labels(**labels).set(sample.pm1_0)
         temperature_metric.labels(**labels).set(sample.atmp)
         humidity_metric.labels(**labels).set(sample.rhum)
         wifi_metric.labels(**labels).set(sample.wifi)
+        tvoc_metric.labels(**labels).set(sample.tvoc_ppb)
+        aqi_metric.labels(**labels).set(sample.aqi)
 
     return TelemetryResponse(
         status="ok",

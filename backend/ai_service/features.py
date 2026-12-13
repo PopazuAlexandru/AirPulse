@@ -30,9 +30,20 @@ class TelemetrySample:
     atmp: float
     rhum: float
     serialno: str
+    tvoc_ppb: int = 0
+    aqi: int = 0
+    pm1_0: float = 0.0
 
     def sensor_signature(self) -> tuple[float, ...]:
-        return (self.rco2, self.pm02, self.pm10, self.atmp, self.rhum)
+        return (
+            self.rco2,
+            self.pm02,
+            self.pm10,
+            self.atmp,
+            self.rhum,
+            float(self.tvoc_ppb),
+            float(self.aqi),
+        )
 
 
 @dataclass

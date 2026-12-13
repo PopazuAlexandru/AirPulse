@@ -14,7 +14,7 @@ const char kBackupPath[] = "/buffer.bak";
 class OfflineBuffer {
  public:
   bool begin() {
-    if (!LittleFS.begin(true)) {
+    if (!LittleFS.begin(true, "/littlefs", 10, "littlefs")) {
       Serial.println("[storage] LittleFS mount failed");
       return false;
     }

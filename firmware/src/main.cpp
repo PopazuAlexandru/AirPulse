@@ -23,33 +23,24 @@ WiFiManagerParameter* apiTokenParameter = nullptr;
 char configuredServerUrl[192] = {};
 char configuredApiToken[128] = {};
 
-MhZ19cDriver co2Sensor;
-Pms5003Driver particulateSensor;
 Sht35Driver temperatureHumiditySensor;
+Ens160Driver ens160;
 SensorReadings readings;
 OfflineBuffer offlineBuffer;
 TelemetryClient telemetryClient;
 DisplayUi displayUi;
 AiStatus aiStatus;
 
-uint32_t bootTimeMs = 0;
 uint32_t lastAcquisitionMs = 0;
 uint32_t lastDisplayMs = 0;
 uint32_t telemetryDueMs = 0;
-uint32_t co2ResponseDeadlineMs = 0;
-uint32_t lastCo2SampleMs = 0;
-uint32_t lastPmSampleMs = 0;
-uint32_t lastSht35SampleMs = 0;
-uint32_t lastPmWarningMs = 0;
 uint32_t wifiPortalStartedMs = 0;
 bool telemetryPending = false;
-bool co2ResponsePending = false;
 bool storageReady = false;
 bool telemetryWorkerReady = false;
 bool wifiPortalActive = false;
-bool co2SensorOffline = false;
-bool pmSensorOffline = false;
 bool sht35SensorOffline = false;
+bool ens160SensorOffline = false;
 
 struct TelemetryJob {
   char payload[256];
@@ -132,78 +123,31 @@ void provisionWifi() {
   telemetryClient.configure(configuredServerUrl, configuredApiToken);
 }
 
-void pollSensors(uint32_t nowMs) {
-  uint16_t co2Ppm = 0;
-  if (co2Sensor.poll(co2Ppm)) {
-    readings.co2Ppm = co2Ppm;
-    readings.hasCo2 = true;
-    lastCo2SampleMs = nowMs;
-    co2SensorOffline = false;
-    co2ResponsePending = false;
-  }
-
-  uint16_t pm1 = 0;
-  uint16_t pm25 = 0;
-  uint16_t pm10 = 0;
-  if (particulateSensor.poll(pm1, pm25, pm10)) {
-    readings.pm1 = pm1;
-    readings.pm25 = pm25;
-    readings.pm10 = pm10;
-    readings.hasParticulate = true;
-    lastPmSampleMs = nowMs;
-    pmSensorOffline = false;
-  }
-
+void acquireSensors(uint32_t nowMs) {
   float temperatureC = 0.0F;
   float humidityPercent = 0.0F;
-  bool shtConversionCompleted = false;
-  if (temperatureHumiditySensor.poll(nowMs, temperatureC, humidityPercent,
-                                     shtConversionCompleted)) {
+  if (temperatureHumiditySensor.read(temperatureC, humidityPercent)) {
     readings.temperatureC = temperatureC;
     readings.humidityPercent = humidityPercent;
     readings.hasTemperatureHumidity = true;
-    lastSht35SampleMs = nowMs;
     sht35SensorOffline = false;
-  } else if (shtConversionCompleted) {
+    if (!ens160.isConnected() ||
+        !ens160.setEnvironment(temperatureC, humidityPercent) ||
+        !ens160.measure()) {
+      ens160SensorOffline = true;
+      Serial.println("[sensor] ENS160 I2C read or measurement failed");
+    } else {
+      readings.co2Ppm = ens160.co2Ppm();
+      readings.tvocPpb = ens160.tvocPpb();
+      readings.aqi = ens160.aqi();
+      readings.hasAirQuality = true;
+      ens160SensorOffline = false;
+    }
+  } else {
     sht35SensorOffline = true;
-    Serial.println("[sensor] SHT35 conversion/read failed; retaining last valid sample");
+    Serial.println("[sensor] SHT35 I2C read failed; retaining last valid sample");
   }
-}
-
-void updateSensorHealth(uint32_t nowMs) {
-  co2SensorOffline =
-      !readings.hasCo2 ||
-      nowMs - lastCo2SampleMs >= SENSOR_STALE_TIMEOUT_MS;
-  pmSensorOffline =
-      !readings.hasParticulate ||
-      nowMs - lastPmSampleMs >= SENSOR_STALE_TIMEOUT_MS;
-  if (readings.hasTemperatureHumidity) {
-    sht35SensorOffline =
-        nowMs - lastSht35SampleMs >= SENSOR_STALE_TIMEOUT_MS;
-  } else if (nowMs - bootTimeMs >= SENSOR_STALE_TIMEOUT_MS) {
-    sht35SensorOffline = true;
-  }
-}
-
-void acquireSensors(uint32_t nowMs) {
-  co2Sensor.requestReading();
-  co2ResponsePending = true;
-  co2ResponseDeadlineMs = nowMs + 1000;
-  if (!temperatureHumiditySensor.request(nowMs)) {
-    sht35SensorOffline = true;
-    Serial.println("[sensor] SHT35 read failed; retaining last valid sample");
-  }
-  const bool particulateStale =
-      readings.hasParticulate
-          ? nowMs - lastPmSampleMs >= SENSOR_STALE_TIMEOUT_MS
-          : nowMs - bootTimeMs >= SENSOR_STALE_TIMEOUT_MS;
-  if (particulateStale &&
-      nowMs - lastPmWarningMs >= 30000) {
-    lastPmWarningMs = nowMs;
-    Serial.println("[sensor] PMS5003 has not produced a valid frame recently");
-  }
-
-  telemetryDueMs = nowMs + CO2_RESPONSE_GRACE_MS;
+  telemetryDueMs = nowMs;
   telemetryPending = true;
 }
 
@@ -217,43 +161,45 @@ bool postTelemetry(const String& payload) {
 }
 
 void sendOrBufferTelemetry(const String& payload) {
-  if (!storageReady) {
-    Serial.println("[storage] Buffer unavailable; telemetry cannot be persisted");
-    return;
-  }
-
   if (WiFi.status() != WL_CONNECTED) {
+    if (!storageReady) {
+      Serial.println("[storage] Buffer unavailable; telemetry cannot be persisted");
+      return;
+    }
+
     Serial.println("[telemetry] Wi-Fi offline; buffering sample");
     offlineBuffer.append(payload);
     return;
   }
 
-  size_t flushed = 0;
-  while (flushed < OFFLINE_FLUSH_BATCH_SIZE && offlineBuffer.hasRecords()) {
-    String bufferedPayload;
-    if (!offlineBuffer.peekFirst(bufferedPayload) ||
-        !postTelemetry(bufferedPayload)) {
-      Serial.println("[telemetry] Buffer flush paused; preserving queued records");
-      offlineBuffer.append(payload);
-      return;
+  if (storageReady) {
+    size_t flushed = 0;
+    while (flushed < OFFLINE_FLUSH_BATCH_SIZE && offlineBuffer.hasRecords()) {
+      String bufferedPayload;
+      if (!offlineBuffer.peekFirst(bufferedPayload) ||
+          !postTelemetry(bufferedPayload)) {
+        Serial.println("[telemetry] Buffer flush paused; preserving queued records");
+        break;
+      }
+      if (!offlineBuffer.removeFirst()) {
+        Serial.println("[telemetry] Sent record remains queued after storage error");
+        break;
+      }
+      ++flushed;
     }
-    if (!offlineBuffer.removeFirst()) {
-      Serial.println("[telemetry] Sent record remains queued after storage error");
-      offlineBuffer.append(payload);
-      return;
-    }
-    ++flushed;
-  }
 
-  if (offlineBuffer.hasRecords()) {
-    Serial.println("[telemetry] Buffer remains; deferring live sample");
-    offlineBuffer.append(payload);
-    return;
+    if (offlineBuffer.hasRecords()) {
+      Serial.println("[telemetry] Buffer remains; sending live sample without draining queue");
+    }
   }
 
   if (!postTelemetry(payload)) {
     Serial.println("[telemetry] Live POST failed; buffering sample");
-    offlineBuffer.append(payload);
+    if (storageReady) {
+      offlineBuffer.append(payload);
+    } else {
+      Serial.println("[storage] Buffer unavailable; failed live telemetry cannot be persisted");
+    }
   }
 }
 
@@ -286,24 +232,24 @@ void enqueueTelemetry() {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
-  bootTimeMs = millis();
   Serial.println("\n[AirPulse] Starting firmware");
 
   temperatureHumiditySensor.begin();
+  sht35SensorOffline = false;
+  ens160SensorOffline = !ens160.begin();
+  if (ens160SensorOffline) {
+    Serial.println("[sensor] ENS160 not detected at 0x53 or 0x52");
+  }
   displayUi.begin();
-  displayUi.render(readings, false, -100, aiStatus, false);
+  displayUi.render(readings, false, -100, aiStatus,
+                   sht35SensorOffline || ens160SensorOffline);
   storageReady = offlineBuffer.begin();
   telemetryQueue = xQueueCreate(TELEMETRY_QUEUE_LENGTH, sizeof(TelemetryJob));
   if (telemetryQueue == nullptr) {
     Serial.println("[telemetry] Could not create telemetry queue");
   }
 
-  // Serial1 and Serial2 are the ESP32 Arduino core hardware UART instances.
-  Serial2.begin(SENSOR_BAUD, SERIAL_8N1, CO2_RX_PIN, CO2_TX_PIN);
-  Serial1.begin(SENSOR_BAUD, SERIAL_8N1, PM_RX_PIN, PM_TX_PIN);
-  co2Sensor.begin(Serial2);
-  particulateSensor.begin(Serial1);
-  Serial.println("[sensor] Startup sampling is non-blocking");
+  Serial.println("[sensor] SHT35 and ENS160 use the shared I2C bus");
 
   provisionWifi();
   if (telemetryQueue != nullptr &&
@@ -331,20 +277,9 @@ void loop() {
       Serial.println("[wifi] Provisioning timed out; continuing offline");
     }
   }
-  pollSensors(nowMs);
-
   if (nowMs - lastAcquisitionMs >= ACQUISITION_INTERVAL_MS) {
     lastAcquisitionMs = nowMs;
     acquireSensors(nowMs);
-  }
-
-  if (co2ResponsePending &&
-      static_cast<int32_t>(nowMs - co2ResponseDeadlineMs) >= 0) {
-    co2ResponsePending = false;
-    if (!readings.hasCo2 ||
-        nowMs - lastCo2SampleMs >= SENSOR_STALE_TIMEOUT_MS) {
-      Serial.println("[sensor] MH-Z19C did not return a valid CO2 frame");
-    }
   }
 
   if (telemetryPending &&
@@ -353,12 +288,11 @@ void loop() {
     enqueueTelemetry();
   }
 
-  updateSensorHealth(nowMs);
   if (nowMs - lastDisplayMs >= DISPLAY_REFRESH_INTERVAL_MS) {
     lastDisplayMs = nowMs;
     const bool connected = WiFi.status() == WL_CONNECTED;
     displayUi.render(readings, connected, connected ? WiFi.RSSI() : -100,
-                     copyAiStatus(), co2SensorOffline || pmSensorOffline ||
-                                         sht35SensorOffline);
+                     copyAiStatus(),
+                     sht35SensorOffline || ens160SensorOffline);
   }
 }

@@ -45,27 +45,26 @@ class DisplayUi {
     display_.drawFastHLine(0, 10, 128, SSD1306_WHITE);
 
     display_.setCursor(0, 16);
-    display_.print("CO2: ");
-    if (readings.hasCo2) {
+    display_.print("eCO2: ");
+    if (readings.hasAirQuality) {
       display_.printf("%u ppm", readings.co2Ppm);
     } else {
       display_.print("-- ppm");
     }
 
     display_.setCursor(0, 29);
-    display_.print("PM2.5: ");
-    if (readings.hasParticulate) {
-      display_.printf("%u | PM10: %u", readings.pm25, readings.pm10);
+    if (readings.hasAirQuality) {
+      display_.printf("TVOC:%u ppb AQI:%u", readings.tvocPpb, readings.aqi);
     } else {
-      display_.print("-- | PM10: --");
+      display_.print("TVOC:-- ppb AQI:--");
     }
 
     display_.setCursor(0, 42);
     if (readings.hasTemperatureHumidity) {
-      display_.printf("T: %.2fC  H: %.2f%%", readings.temperatureC,
+      display_.printf("T: %.1fC H: %.1f%%", readings.temperatureC,
                       readings.humidityPercent);
     } else {
-      display_.print("T: --.--C  H: --.--%");
+      display_.print("T: --.-C H: --.-%");
     }
 
     const bool anomaly = aiStatus.available && aiStatus.anomalyFlag == 1;
