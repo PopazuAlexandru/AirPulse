@@ -119,7 +119,7 @@ Example request:
 The service exports eCO2, TVOC, AQI, temperature, humidity, Wi-Fi, and the
 legacy particulate metrics. It derives eCO2 change per second (`d[CO2]/dt`),
 the PM2.5/PM10 ratio, and 15-minute temperature/humidity EMA deltas before
-applying the calibrated Isolation Forest score. The score is EMA-smoothed;
+applying the calibrated Local Outlier Factor score. The score is EMA-smoothed;
 three consecutive smoothed scores above `0.65` confirm a model anomaly (`0.80`
 is the critical-spike threshold). Deterministic sensor faults are flagged
 immediately.
@@ -171,6 +171,22 @@ Invoke-RestMethod http://localhost:8000/health
 Invoke-WebRequest http://localhost:9090/-/healthy
 Invoke-WebRequest http://localhost:3000/api/health
 ```
+
+### Run a live anomaly simulation
+
+The simulation script reads `API_TOKEN` from `.env` and sends telemetry to
+`http://localhost:8000/telemetry` by default.
+
+```powershell
+py -3.13 .\scripts\simulate_anomalies.py --mode normal
+py -3.13 .\scripts\simulate_anomalies.py --mode anomaly
+py -3.13 .\scripts\simulate_anomalies.py --mode ramp
+```
+
+The `ramp` mode sends a gradual transition from normal indoor readings to
+severe readings so the anomaly score and confirmation state can be observed in
+Grafana. Use `--url`, `--interval`, `--count`, or `--env-file` to override the
+defaults.
 
 ## Hardware Wiring
 

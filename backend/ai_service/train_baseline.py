@@ -6,43 +6,23 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
 from sklearn.preprocessing import StandardScaler
 
 from features import EMA_WINDOW_SECONDS, FEATURE_NAMES
 
 
 def generate_baseline(sample_count: int = 28800, seed: int = 42) -> pd.DataFrame:
-    """Create three-second indoor measurements with realistic daily variation."""
+    """Create three-second synthetic indoor measurements."""
     rng = np.random.default_rng(seed)
     sample_period_seconds = 3.0
     seconds = np.arange(sample_count, dtype=np.float64) * sample_period_seconds
-    hour_of_day = (seconds / 3600.0) % 24.0
-    occupied = np.clip(
-        (np.sin(2.0 * np.pi * (hour_of_day - 8.0) / 24.0) + 1.0) / 2.0,
-        0.0,
-        1.0,
-    )
-    daily_cycle = np.sin(2.0 * np.pi * (hour_of_day - 7.0) / 24.0)
-
-    co2 = (
-        450.0
-        + occupied * 420.0
-        + 45.0 * daily_cycle
-        + rng.normal(0.0, 1.5, sample_count)
-    )
-    temperature = (
-        21.5
-        + 1.8 * np.sin(2.0 * np.pi * (hour_of_day - 14.0) / 24.0)
-        + rng.normal(0.0, 0.08, sample_count)
-    )
-    humidity = (
-        46.0
-        + 5.0 * np.sin(2.0 * np.pi * (hour_of_day + 2.0) / 24.0)
-        + rng.normal(0.0, 0.25, sample_count)
-    )
-    pm25 = np.clip(rng.lognormal(mean=0.35, sigma=0.45, size=sample_count), 0.0, 8.0)
-    pm10 = pm25 + rng.lognormal(mean=0.05, sigma=0.45, size=sample_count)
+    co2 = rng.uniform(400.0, 650.0, sample_count)
+    temperature = rng.uniform(21.0, 25.0, sample_count)
+    humidity = rng.uniform(40.0, 55.0, sample_count)
+    tvoc = rng.uniform(20.0, 120.0, sample_count)
+    pm25 = rng.uniform(0.0, 12.0, sample_count)
+    pm10 = pm25 + rng.uniform(0.0, 8.0, sample_count)
     delta_co2 = np.diff(co2, prepend=co2[0]) / sample_period_seconds
     ema_alpha = 2.0 * sample_period_seconds / (
         EMA_WINDOW_SECONDS + sample_period_seconds
@@ -58,11 +38,14 @@ def generate_baseline(sample_count: int = 28800, seed: int = 42) -> pd.DataFrame
         {
             "rco2": co2,
             "d_co2_dt": delta_co2,
+            "tvoc_ppb": tvoc,
             "pm02": pm25,
             "pm10": pm10,
             "pm_ratio": pm25 / np.maximum(pm10, 1.0),
             "delta_temp": temperature - temperature_ema,
             "delta_hum": humidity - humidity_ema,
+            "atmp": temperature,
+            "rhum": humidity,
         },
         columns=FEATURE_NAMES,
     )
@@ -79,12 +62,10 @@ def train_baseline(output_dir: Path, force: bool = False) -> tuple[Path, Path]:
     training_data = generate_baseline()
     scaler = StandardScaler()
     scaled_data = scaler.fit_transform(training_data)
-    model = IsolationForest(
-        n_estimators=200,
+    model = LocalOutlierFactor(
+        n_neighbors=200,
         contamination=0.02,
-        max_samples="auto",
-        random_state=42,
-        n_jobs=1,
+        novelty=True,
     )
     model.fit(scaled_data)
     joblib.dump(model, model_path, compress=3)

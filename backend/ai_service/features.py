@@ -9,11 +9,14 @@ from dataclasses import dataclass, field
 FEATURE_NAMES = (
     "rco2",
     "d_co2_dt",
+    "tvoc_ppb",
     "pm02",
     "pm10",
     "pm_ratio",
     "delta_temp",
     "delta_hum",
+    "atmp",
+    "rhum",
 )
 
 EMA_WINDOW_SECONDS = 15 * 60
@@ -154,11 +157,14 @@ class FeatureEngineer:
         return {
             "rco2": sample.rco2,
             "d_co2_dt": d_co2_dt,
+            "tvoc_ppb": float(sample.tvoc_ppb),
             "pm02": sample.pm02,
             "pm10": sample.pm10,
             "pm_ratio": sample.pm02 / max(sample.pm10, 1.0),
             "delta_temp": delta_temp,
             "delta_hum": delta_hum,
+            "atmp": sample.atmp,
+            "rhum": sample.rhum,
         }
 
     @staticmethod

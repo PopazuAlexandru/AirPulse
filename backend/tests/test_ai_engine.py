@@ -330,7 +330,7 @@ def test_anomaly_streak_resets_when_scores_fall_below_threshold() -> None:
     assert engineer.update_anomaly_streak("node-1", 0.65, None) == 0
 
 
-def test_score_isolation_forest_normalization_is_calibrated() -> None:
+def test_score_model_normalization_is_calibrated() -> None:
     class DecisionModel:
         def __init__(self, decision: float) -> None:
             self.decision = decision
