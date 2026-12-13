@@ -15,12 +15,12 @@ from features import FEATURE_NAMES
 NORMAL_DECISION_CEILING = 0.0
 SEVERE_DECISION_FLOOR = -0.20
 NORMAL_FEATURE_BOUNDS = {
-    "rco2": (400.0, 650.0),
-    "tvoc_ppb": (20.0, 120.0),
+    "rco2": (380.0, 850.0),
+    "tvoc_ppb": (0.0, 220.0),
     "pm02": (0.0, 20.0),
     "pm10": (0.0, 20.0),
-    "atmp": (21.0, 25.0),
-    "rhum": (40.0, 55.0),
+    "atmp": (18.0, 28.0),
+    "rhum": (30.0, 70.0),
 }
 NORMAL_RATE_BOUNDS = {
     "d_co2_dt": 50.0,
@@ -61,6 +61,13 @@ class AnomalyModel:
         return cls(model, scaler)
 
     def score(self, features: dict[str, float]) -> float:
+        if (
+            features["rco2"] > 1000.0
+            or features["tvoc_ppb"] > 300.0
+            or abs(features["d_co2_dt"])
+            > NORMAL_RATE_BOUNDS["d_co2_dt"]
+        ):
+            return 1.0
         if self._is_normal_envelope(features):
             return 0.0
 

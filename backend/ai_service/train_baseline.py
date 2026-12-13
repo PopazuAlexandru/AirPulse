@@ -17,12 +17,24 @@ def generate_baseline(sample_count: int = 28800, seed: int = 42) -> pd.DataFrame
     rng = np.random.default_rng(seed)
     sample_period_seconds = 3.0
     seconds = np.arange(sample_count, dtype=np.float64) * sample_period_seconds
-    co2 = rng.uniform(400.0, 650.0, sample_count)
-    temperature = rng.uniform(21.0, 25.0, sample_count)
-    humidity = rng.uniform(40.0, 55.0, sample_count)
-    tvoc = rng.uniform(20.0, 120.0, sample_count)
-    pm25 = rng.uniform(0.0, 12.0, sample_count)
-    pm10 = pm25 + rng.uniform(0.0, 8.0, sample_count)
+    co2 = 615.0 + 230.0 * np.sin(
+        2.0 * np.pi * seconds / (8.0 * 60.0 * 60.0)
+    )
+    co2 += rng.normal(0.0, 2.0, sample_count)
+    co2 = np.clip(co2, 380.0, 850.0)
+    temperature = 23.0 + 4.5 * np.sin(
+        2.0 * np.pi * seconds / (24.0 * 60.0 * 60.0) - np.pi / 2.0
+    )
+    temperature += rng.normal(0.0, 0.2, sample_count)
+    temperature = np.clip(temperature, 18.0, 28.0)
+    humidity = 50.0 + 19.0 * np.sin(
+        2.0 * np.pi * seconds / (18.0 * 60.0 * 60.0)
+    )
+    humidity += rng.normal(0.0, 0.8, sample_count)
+    humidity = np.clip(humidity, 30.0, 70.0)
+    tvoc = rng.uniform(0.0, 220.0, sample_count)
+    pm25 = np.zeros(sample_count)
+    pm10 = np.zeros(sample_count)
     delta_co2 = np.diff(co2, prepend=co2[0]) / sample_period_seconds
     ema_alpha = 2.0 * sample_period_seconds / (
         EMA_WINDOW_SECONDS + sample_period_seconds

@@ -71,6 +71,30 @@ def post_sample(
 
 NORMAL_PROFILES = (
     {
+        "rco2": 500.0,
+        "pm02": 0.0,
+        "pm10": 0.0,
+        "atmp": 26.0,
+        "rhum": 55.0,
+        "tvoc_ppb": 80,
+    },
+    {
+        "rco2": 380.0,
+        "pm02": 0.0,
+        "pm10": 0.0,
+        "atmp": 18.0,
+        "rhum": 30.0,
+        "tvoc_ppb": 0,
+    },
+    {
+        "rco2": 850.0,
+        "pm02": 0.0,
+        "pm10": 0.0,
+        "atmp": 28.0,
+        "rhum": 70.0,
+        "tvoc_ppb": 220,
+    },
+    {
         "rco2": 400.0,
         "pm02": 2.0,
         "pm10": 3.0,
@@ -125,6 +149,8 @@ def test_baseline_indoor_profiles_score_normal(
 @pytest.mark.parametrize(
     ("field", "value"),
     (
+        ("co2_ppm", 1100.0),
+        ("tvoc_ppb", 350),
         ("co2_ppm", 3000.0),
         ("tvoc_ppb", 2000),
         ("atmp", 42.0),
@@ -184,6 +210,20 @@ def test_rapid_co2_step_change_is_anomalous(
     assert results[-1]["reason"] == "critical_spike_confirmed"
 
 
+def test_rapid_co2_rise_within_healthy_range_is_anomalous(
+    client: TestClient,
+) -> None:
+    serialno = "synthetic:rapid-co2-healthy-range"
+    results = [
+        post_sample(client, payload(co2_ppm=co2, serialno=serialno))
+        for co2 in (450.0, 600.0, 750.0, 900.0, 990.0)
+    ]
+
+    assert results[-1]["anomaly_score"] > service.ANOMALY_THRESHOLD
+    assert results[-1]["anomaly_flag"] == 1
+    assert results[-1]["reason"] == "critical_spike_confirmed"
+
+
 def test_feature_vector_contains_tvoc_and_absolute_climate_values() -> None:
     engineer = FeatureEngineer()
     sample = TelemetrySample(
@@ -221,7 +261,7 @@ def test_score_escalates_monotonically_across_normal_to_anomaly_thresholds() -> 
         name: 0.0
         for name in FEATURE_NAMES
     }
-    features["rco2"] = 2000.0
+    features["rco2"] = 900.0
     decisions = (0.05, -0.05, -0.13, -0.16, -0.20)
     scores = [
         AnomalyModel(DecisionModel(decision), IdentityScaler()).score(features)

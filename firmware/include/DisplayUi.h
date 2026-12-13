@@ -45,28 +45,28 @@ class DisplayUi {
     }
     display_.drawFastHLine(0, 9, 128, SSD1306_WHITE);
 
-    display_.setCursor(0, 11);
+    display_.setCursor(0, 17);
     if (readings.hasTemperatureHumidity) {
       display_.printf("Temp: %.1f C", readings.temperatureC);
     } else {
       display_.print("Temp: --.- C");
     }
 
-    display_.setCursor(0, 20);
+    display_.setCursor(0, 25);
     if (readings.hasTemperatureHumidity) {
       display_.printf("Hum: %.1f%%", readings.humidityPercent);
     } else {
       display_.print("Hum: --.-%");
     }
 
-    display_.setCursor(0, 29);
+    display_.setCursor(0, 33);
     if (readings.hasAirQuality) {
       display_.printf("eCO2: %u ppm", readings.co2Ppm);
     } else {
       display_.print("eCO2: -- ppm");
     }
 
-    display_.setCursor(0, 38);
+    display_.setCursor(0, 41);
     if (readings.hasAirQuality) {
       display_.printf("TVOC: %u ppb", readings.tvocPpb);
     } else {
@@ -74,19 +74,14 @@ class DisplayUi {
     }
 
     const bool anomaly = aiStatus.available && aiStatus.anomalyFlag == 1;
-    display_.setCursor(0, 47);
+    display_.setCursor(0, 49);
     if (readings.hasAirQuality) {
       display_.printf("AQI: %u %s", readings.aqi, aqiLabel(readings.aqi));
     } else {
       display_.print("AQI: --");
     }
 
-    if (anomaly) {
-      display_.fillRect(0, 55, 128, 9, SSD1306_WHITE);
-      display_.setTextColor(SSD1306_BLACK);
-    } else {
-      display_.setTextColor(SSD1306_WHITE);
-    }
+    display_.setTextColor(SSD1306_WHITE);
     display_.setCursor(2, 56);
     display_.print("API:");
     switch (telemetryState) {
