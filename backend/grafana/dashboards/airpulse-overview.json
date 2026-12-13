@@ -70,7 +70,7 @@
           "refId": "A"
         }
       ],
-      "title": "CO2",
+      "title": "eCO2 (ENS160)",
       "type": "timeseries"
     },
     {
@@ -92,12 +92,16 @@
                 "value": null
               },
               {
+                "color": "yellow",
+                "value": 220
+              },
+              {
                 "color": "red",
-                "value": 35
+                "value": 660
               }
             ]
           },
-          "unit": "µg/m³"
+          "unit": "ppb"
         },
         "overrides": []
       },
@@ -119,17 +123,12 @@
       },
       "targets": [
         {
-          "expr": "airpulse_pm25_ugm3{room=\"101\"}",
-          "legendFormat": "PM2.5 {{node}}",
+          "expr": "airpulse_tvoc_ppb{room=\"101\"}",
+          "legendFormat": "{{node}}",
           "refId": "A"
-        },
-        {
-          "expr": "airpulse_pm10_ugm3{room=\"101\"}",
-          "legendFormat": "PM10 {{node}}",
-          "refId": "B"
         }
       ],
-      "title": "Particulate matter",
+      "title": "TVOC (ENS160)",
       "type": "timeseries"
     },
     {
@@ -490,7 +489,7 @@
           "refId": "A"
         }
       ],
-      "title": "Current CO2",
+      "title": "Current eCO2",
       "type": "gauge"
     },
     {
@@ -503,8 +502,40 @@
           "color": {
             "mode": "thresholds"
           },
-          "max": 100,
-          "min": 0,
+          "max": 5,
+          "mappings": [
+            {
+              "options": {
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "Excellent"
+                },
+                "2": {
+                  "color": "green",
+                  "index": 1,
+                  "text": "Good"
+                },
+                "3": {
+                  "color": "yellow",
+                  "index": 2,
+                  "text": "Moderate"
+                },
+                "4": {
+                  "color": "orange",
+                  "index": 3,
+                  "text": "Poor"
+                },
+                "5": {
+                  "color": "red",
+                  "index": 4,
+                  "text": "Unhealthy"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "min": 1,
           "noValue": "SENSOR DISCONNECTED / NO DATA",
           "thresholds": {
             "mode": "absolute",
@@ -515,15 +546,19 @@
               },
               {
                 "color": "yellow",
-                "value": 25
+                "value": 3
+              },
+              {
+                "color": "orange",
+                "value": 4
               },
               {
                 "color": "red",
-                "value": 35
+                "value": 5
               }
             ]
           },
-          "unit": "µg/m³"
+          "unit": "none"
         },
         "overrides": []
       },
@@ -550,12 +585,12 @@
       },
       "targets": [
         {
-          "expr": "airpulse_pm25_ugm3{room=\"101\"}",
+          "expr": "airpulse_aqi{room=\"101\"}",
           "legendFormat": "{{node}}",
           "refId": "A"
         }
       ],
-      "title": "Current PM2.5",
+      "title": "ENS160 AQI",
       "type": "gauge"
     },
     {
@@ -644,6 +679,7 @@
     "to": "now"
   },
   "timezone": "browser",
+  "description": "Live readings from the SHT35 temperature/humidity sensor and ENS160 eCO2, TVOC, and AQI sensor.",
   "title": "AirPulse Indoor Air Quality",
   "uid": "airpulse-overview",
   "version": 1

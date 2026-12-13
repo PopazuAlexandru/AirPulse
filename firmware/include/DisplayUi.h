@@ -24,7 +24,8 @@ class DisplayUi {
   }
 
   void render(const SensorReadings& readings, bool wifiConnected, int wifiRssi,
-              const AiStatus& aiStatus, bool sensorOffline) {
+              const AiStatus& aiStatus, TelemetryState telemetryState,
+              bool sensorOffline) {
     if (!ready_) {
       return;
     }
@@ -32,60 +33,105 @@ class DisplayUi {
     display_.setTextColor(SSD1306_WHITE);
     display_.setCursor(0, 0);
     if (sensorOffline) {
-      display_.print("ERR: SENSOR OFF");
+      display_.print("SENS OFF");
     } else {
       display_.print("AirPulse");
-      display_.setCursor(68, 0);
-      if (wifiConnected) {
-        display_.printf("%d dBm", wifiRssi);
-      } else {
-        display_.print("OFFLINE");
-      }
     }
-    display_.drawFastHLine(0, 10, 128, SSD1306_WHITE);
-
-    display_.setCursor(0, 16);
-    display_.print("eCO2: ");
-    if (readings.hasAirQuality) {
-      display_.printf("%u ppm", readings.co2Ppm);
+    display_.setCursor(56, 0);
+    if (wifiConnected) {
+      display_.printf("WiFi:%ddBm", wifiRssi);
     } else {
-      display_.print("-- ppm");
+      display_.print("WiFi:OFFLINE");
+    }
+    display_.drawFastHLine(0, 9, 128, SSD1306_WHITE);
+
+    display_.setCursor(0, 11);
+    if (readings.hasTemperatureHumidity) {
+      display_.printf("Temp: %.1f C", readings.temperatureC);
+    } else {
+      display_.print("Temp: --.- C");
+    }
+
+    display_.setCursor(0, 20);
+    if (readings.hasTemperatureHumidity) {
+      display_.printf("Hum: %.1f%%", readings.humidityPercent);
+    } else {
+      display_.print("Hum: --.-%");
     }
 
     display_.setCursor(0, 29);
     if (readings.hasAirQuality) {
-      display_.printf("TVOC:%u ppb AQI:%u", readings.tvocPpb, readings.aqi);
+      display_.printf("eCO2: %u ppm", readings.co2Ppm);
     } else {
-      display_.print("TVOC:-- ppb AQI:--");
+      display_.print("eCO2: -- ppm");
     }
 
-    display_.setCursor(0, 42);
-    if (readings.hasTemperatureHumidity) {
-      display_.printf("T: %.1fC H: %.1f%%", readings.temperatureC,
-                      readings.humidityPercent);
+    display_.setCursor(0, 38);
+    if (readings.hasAirQuality) {
+      display_.printf("TVOC: %u ppb", readings.tvocPpb);
     } else {
-      display_.print("T: --.-C H: --.-%");
+      display_.print("TVOC: -- ppb");
     }
 
     const bool anomaly = aiStatus.available && aiStatus.anomalyFlag == 1;
+    display_.setCursor(0, 47);
+    if (readings.hasAirQuality) {
+      display_.printf("AQI: %u %s", readings.aqi, aqiLabel(readings.aqi));
+    } else {
+      display_.print("AQI: --");
+    }
+
     if (anomaly) {
-      display_.fillRect(0, 54, 128, 10, SSD1306_WHITE);
+      display_.fillRect(0, 55, 128, 9, SSD1306_WHITE);
       display_.setTextColor(SSD1306_BLACK);
     } else {
       display_.setTextColor(SSD1306_WHITE);
     }
-    display_.setCursor(2, 55);
+    display_.setCursor(2, 56);
+    display_.print("API:");
+    switch (telemetryState) {
+      case TelemetryState::Online:
+        display_.print("OK");
+        break;
+      case TelemetryState::Offline:
+        display_.print("OFF");
+        break;
+      case TelemetryState::Failed:
+        display_.print("FAIL");
+        break;
+      case TelemetryState::Waiting:
+        display_.print("WAIT");
+        break;
+    }
+    display_.print(" AI:");
     if (!aiStatus.available) {
-      display_.print("AI: WAITING");
+      display_.print("WAIT");
     } else if (anomaly) {
-      display_.printf("AI: ANOMALY! (%.2f)", aiStatus.anomalyScore);
+      display_.print("ALERT");
     } else {
-      display_.printf("AI: NORMAL (%.2f)", aiStatus.anomalyScore);
+      display_.print("NORMAL");
     }
     display_.display();
   }
 
  private:
+  static const char* aqiLabel(uint8_t aqi) {
+    switch (aqi) {
+      case 1:
+        return "Excellent";
+      case 2:
+        return "Good";
+      case 3:
+        return "Moderate";
+      case 4:
+        return "Poor";
+      case 5:
+        return "Unhealthy";
+      default:
+        return "Invalid";
+    }
+  }
+
   Adafruit_SSD1306 display_{128, 64, &Wire, -1};
   bool ready_ = false;
 };

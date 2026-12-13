@@ -54,6 +54,22 @@ AiStatus copyAiStatus() {
   return snapshot;
 }
 
+TelemetryState telemetryState = TelemetryState::Waiting;
+
+TelemetryState copyTelemetryState() {
+  TelemetryState snapshot;
+  portENTER_CRITICAL(&aiStatusMux);
+  snapshot = telemetryState;
+  portEXIT_CRITICAL(&aiStatusMux);
+  return snapshot;
+}
+
+void updateTelemetryState(TelemetryState updatedState) {
+  portENTER_CRITICAL(&aiStatusMux);
+  telemetryState = updatedState;
+  portEXIT_CRITICAL(&aiStatusMux);
+}
+
 void updateAiStatus(const AiStatus& updatedStatus) {
   if (!updatedStatus.available) {
     return;
@@ -162,6 +178,7 @@ bool postTelemetry(const String& payload) {
 
 void sendOrBufferTelemetry(const String& payload) {
   if (WiFi.status() != WL_CONNECTED) {
+    updateTelemetryState(TelemetryState::Offline);
     if (!storageReady) {
       Serial.println("[storage] Buffer unavailable; telemetry cannot be persisted");
       return;
@@ -193,7 +210,10 @@ void sendOrBufferTelemetry(const String& payload) {
     }
   }
 
-  if (!postTelemetry(payload)) {
+  if (postTelemetry(payload)) {
+    updateTelemetryState(TelemetryState::Online);
+  } else {
+    updateTelemetryState(TelemetryState::Failed);
     Serial.println("[telemetry] Live POST failed; buffering sample");
     if (storageReady) {
       offlineBuffer.append(payload);
@@ -214,6 +234,7 @@ void telemetryWorker(void*) {
 
 void enqueueTelemetry() {
   if (!telemetryWorkerReady || telemetryQueue == nullptr) {
+    updateTelemetryState(TelemetryState::Failed);
     Serial.println("[telemetry] Worker unavailable; sample was not queued");
     return;
   }
@@ -222,10 +243,12 @@ void enqueueTelemetry() {
   TelemetryJob job = {};
   if (strlcpy(job.payload, payload.c_str(), sizeof(job.payload)) >=
       sizeof(job.payload)) {
+    updateTelemetryState(TelemetryState::Failed);
     Serial.println("[telemetry] Payload exceeds queue record capacity");
     return;
   }
   if (xQueueSend(telemetryQueue, &job, 0) != pdTRUE) {
+    updateTelemetryState(TelemetryState::Failed);
     Serial.println("[telemetry] Queue full; sample was not queued");
   }
 }
@@ -241,7 +264,7 @@ void setup() {
     Serial.println("[sensor] ENS160 not detected at 0x53 or 0x52");
   }
   displayUi.begin();
-  displayUi.render(readings, false, -100, aiStatus,
+  displayUi.render(readings, false, -100, aiStatus, telemetryState,
                    sht35SensorOffline || ens160SensorOffline);
   storageReady = offlineBuffer.begin();
   telemetryQueue = xQueueCreate(TELEMETRY_QUEUE_LENGTH, sizeof(TelemetryJob));
@@ -292,7 +315,7 @@ void loop() {
     lastDisplayMs = nowMs;
     const bool connected = WiFi.status() == WL_CONNECTED;
     displayUi.render(readings, connected, connected ? WiFi.RSSI() : -100,
-                     copyAiStatus(),
+                     copyAiStatus(), copyTelemetryState(),
                      sht35SensorOffline || ens160SensorOffline);
   }
 }

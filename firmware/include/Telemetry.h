@@ -14,6 +14,13 @@ struct AiStatus {
   float anomalyScore = 0.0F;
 };
 
+enum class TelemetryState : uint8_t {
+  Waiting,
+  Online,
+  Offline,
+  Failed,
+};
+
 class TelemetryClient {
  public:
   void configure(const char* serverUrl, const char* apiToken) {
@@ -27,9 +34,6 @@ class TelemetryClient {
     document["co2_ppm"] = readings.co2Ppm;
     document["tvoc_ppb"] = readings.tvocPpb;
     document["aqi"] = readings.aqi;
-    document["pm1_0"] = 0.0F;
-    document["pm2_5"] = 0.0F;
-    document["pm10"] = 0.0F;
     document["atmp"] = readings.temperatureC;
     document["rhum"] = readings.humidityPercent;
     document["serialno"] = AirPulseConfig::SERIAL_NUMBER;
