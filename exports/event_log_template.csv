@@ -1,0 +1,3 @@
+timestamp,event_type,notes
+2026-01-01 10:00:00,ventilation,Room ventilation started
+2026-01-01 10:15:00,chemical_spray,Cleaning product sprayed

@@ -14,3 +14,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 backend/ai_service/artifacts/
+
+# Locally exported telemetry datasets
+exports/*.csv
+!exports/event_log_template.csv
