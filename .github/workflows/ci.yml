@@ -32,4 +32,6 @@ jobs:
         run: python -m pytest backend/tests
 
       - name: Validate Docker Compose configuration
+        env:
+          API_TOKEN: ci-validation-dummy-token
         run: docker compose config --quiet
